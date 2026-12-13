@@ -77,7 +77,7 @@ cd antigravity-suite-hud
 # 安装主插件（纯官方原生 MCP App）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
-# （可选）如果你已安装上游 hongyanmo/agy-beautify v2.3.2，顺带应用 6 项安全与热同步伴生补丁：
+# （可选）如果你已安装上游 hongyanmo/agy-beautify v2.3.2，顺带应用 7 项安全、热同步与执行卡离线汉化伴生补丁：
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ApplyCompanionPatch
 ```
 

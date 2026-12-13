@@ -57,7 +57,7 @@ cd antigravity-suite-hud
 # Install official MCP App plugin
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
-# Optional: apply 6 reliability & 2.40+ i18n hardening patches to an existing hongyanmo/agy-beautify v2.3.2 install
+# Optional: apply 7 reliability, hot-sync & offline tool-step zh-CN hardening patches to an existing hongyanmo/agy-beautify v2.3.2 install
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ApplyCompanionPatch
 ```
 
