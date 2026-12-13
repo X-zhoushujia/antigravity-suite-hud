@@ -1,0 +1,13 @@
+{
+  "name": "antigravity-suite-hud",
+  "displayName": "Suite HUD · 谷歌全家桶与美化控制台",
+  "version": "2.4.1",
+  "description": "Official Antigravity MCP App plugin featuring a real-time Google AI Suite quota dashboard (Antigravity 5h/weekly windows, Flow AI Credits, Cloud Billing, Drive quota, system RAM radar), a Song Dynasty dual-mode skin system (Ocean / Night Ink / Xuan Paper with live cross-panel sync), and a companion Beautify & i18n Maintenance Console with 1-click post-update shortcut recovery.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Google Suite HUD cockpit in the side panel to monitor live quotas and system memory",
+    "Show an inline real-time quota summary card",
+    "Open the Beautify & i18n Console to inspect Antigravity debug flags, shortcuts, and 8 UI switches",
+    "Switch Suite HUD skin to Song Dynasty Night Ink (song-ink) or Xuan Paper (song-paper)"
+  ]
+}
