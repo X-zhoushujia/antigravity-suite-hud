@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Antigravity Suite HUD v2.4.1 — Silent Background Cloud Quota Auto-Sync
+ * Antigravity Suite HUD v2.5.0 — Silent Background Cloud Quota Auto-Sync
  * ----------------------------------------------------------------------
  * Zero external dependencies (Node 22+ native WebSocket & fetch).
  * Automatically refreshes:
@@ -20,6 +20,7 @@
  *   node auto_cloud_sync.mjs [--targets flow,billing,drive] [--billing-url <url>] [--cdp-port 9322]
  */
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -35,6 +36,25 @@ function getProfileDir() {
   if (process.env.AGY_HUD_BROWSER_PROFILE) return process.env.AGY_HUD_BROWSER_PROFILE;
   if (process.env.FLOW_BROWSER_PROFILE) return process.env.FLOW_BROWSER_PROFILE;
   return path.join(process.env.LOCALAPPDATA || os.homedir(), 'agy-suite-hud-browser-profile');
+}
+
+function findFreePort(preferred = 0) {
+  return new Promise((resolve, reject) => {
+    const tryBind = (port) => {
+      const srv = net.createServer();
+      srv.unref();
+      srv.on('error', () => {
+        if (port !== 0) tryBind(0);
+        else reject(new Error('Unable to allocate a free local CDP port'));
+      });
+      srv.listen(port, '127.0.0.1', () => {
+        const addr = srv.address();
+        const chosen = typeof addr === 'object' && addr ? addr.port : 0;
+        srv.close(() => resolve(chosen));
+      });
+    };
+    tryBind(Number.isInteger(preferred) && preferred > 0 ? preferred : 0);
+  });
 }
 
 function findBrowserBin() {
@@ -82,6 +102,7 @@ function spawnHard(cmd, args, timeoutMs = 15000) {
             stdio: 'ignore',
             windowsHide: true,
           });
+          k.on('error', () => {});
           k.unref();
         } catch {}
       }
@@ -212,11 +233,20 @@ async function acquireBrowserSession(primaryPort) {
     return { wsUrl: null, error: 'Chrome/Edge binary not found' };
   }
 
+  let headlessPort;
+  try {
+    headlessPort = await findFreePort(HEADLESS_CDP_PORT);
+  } catch (err) {
+    return { wsUrl: null, error: String(err?.message || err) };
+  }
+
+  let spawnFailed = false;
+  let spawnErrMsg = '';
   const child = spawn(
     bin,
     [
       '--headless=new',
-      `--remote-debugging-port=${HEADLESS_CDP_PORT}`,
+      `--remote-debugging-port=${headlessPort}`,
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
@@ -227,11 +257,16 @@ async function acquireBrowserSession(primaryPort) {
     ],
     { stdio: 'ignore', windowsHide: true }
   );
+  child.on('error', (err) => {
+    spawnFailed = true;
+    spawnErrMsg = String(err?.message || err);
+  });
 
   let ver = null;
   for (let i = 0; i < 30; i++) {
+    if (spawnFailed) break;
     await sleep(300);
-    ver = await getCdpVersion(HEADLESS_CDP_PORT);
+    ver = await getCdpVersion(headlessPort);
     if (ver) break;
   }
 
@@ -245,9 +280,14 @@ async function acquireBrowserSession(primaryPort) {
 
   if (!ver) {
     await cleanup();
-    return { wsUrl: null, error: `Headless browser failed to bind port ${HEADLESS_CDP_PORT}` };
+    return {
+      wsUrl: null,
+      error: spawnFailed
+        ? `Headless browser launch failed: ${spawnErrMsg}`
+        : `Headless browser failed to bind port ${headlessPort}`,
+    };
   }
-  return { wsUrl: ver.webSocketDebuggerUrl, mode: 'headless-ephemeral', cleanup };
+  return { wsUrl: ver.webSocketDebuggerUrl, mode: `headless-ephemeral-${headlessPort}`, cleanup };
 }
 
 class BrowserCDP {
@@ -255,6 +295,15 @@ class BrowserCDP {
     this.wsUrl = wsUrl;
     this.id = 0;
     this.pending = new Map();
+    this.closed = false;
+  }
+  failAllPending(err) {
+    this.closed = true;
+    const e = err instanceof Error ? err : new Error(String(err || 'CDP WebSocket closed'));
+    for (const { reject } of this.pending.values()) {
+      try { reject(e); } catch {}
+    }
+    this.pending.clear();
   }
   async connect() {
     this.ws = new WebSocket(this.wsUrl);
@@ -263,6 +312,8 @@ class BrowserCDP {
       this.ws.addEventListener('open', () => { clearTimeout(t); resolve(); }, { once: true });
       this.ws.addEventListener('error', (e) => { clearTimeout(t); reject(new Error(e?.message || 'CDP WS error')); }, { once: true });
     });
+    this.ws.addEventListener('close', () => this.failAllPending(new Error('CDP WS closed')));
+    this.ws.addEventListener('error', (e) => this.failAllPending(new Error(e?.message || 'CDP WS error')));
     this.ws.addEventListener('message', (ev) => {
       let m;
       try { m = JSON.parse(String(ev.data)); } catch { return; }
@@ -275,6 +326,9 @@ class BrowserCDP {
     });
   }
   send(method, params = {}, sessionId = undefined, timeoutMs = 15000) {
+    if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WS not open for ${method}`));
+    }
     const cid = ++this.id;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -287,7 +341,13 @@ class BrowserCDP {
       });
       const msg = { id: cid, method, params };
       if (sessionId) msg.sessionId = sessionId;
-      this.ws.send(JSON.stringify(msg));
+      try {
+        this.ws.send(JSON.stringify(msg));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(cid);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
   async withBackgroundTab(url, fn) {
@@ -317,6 +377,7 @@ class BrowserCDP {
     }
   }
   close() {
+    this.failAllPending(new Error('CDP client closed'));
     try { this.ws?.close(); } catch {}
   }
 }
@@ -390,9 +451,13 @@ function parseBillingCreditsFromRowsAndText(rows, fullText) {
   let monthlyRemainingTotal = 0;
   let monthlyFound = false;
   let gcpFreeCreditUsd = null;
+  const seenRowKeys = new Set();
 
   const inspectRow = (rowText) => {
     const clean = String(rowText || '').replace(/\u00a0/g, ' ');
+    const normKey = clean.replace(/\s+/g, ' ').trim();
+    if (!normKey || seenRowKeys.has(normKey)) return;
+    seenRowKeys.add(normKey);
     const isActive = /(?:可用|Available|Active)/i.test(clean) && !/(?:已过期|Expired|已取消|Canceled)/i.test(clean);
     const amounts = [...clean.matchAll(/(?:US)?\$\s*([\d,]+(?:\.\d+)?)/gi)].map((m) => Number(m[1].replace(/,/g, '')));
     if (/CREDIT_TYPE_MONTHLY|Google Developer Program/i.test(clean)) {
@@ -448,7 +513,10 @@ async function scrapeBilling(cdp, billingUrl) {
     while (Date.now() - t0 < 28000) {
       await sleep(1500);
       const st = await evalJs(`(() => {
-        const rows = Array.from(document.querySelectorAll('tr, [role="row"]')).map(r => r.innerText || '').filter(Boolean);
+        const rows = Array.from(document.querySelectorAll('tr, [role="row"]'))
+          .filter(r => !r.parentElement?.closest('tr, [role="row"]'))
+          .map(r => r.innerText || '')
+          .filter(Boolean);
         return {
           href: location.href,
           txt: document.body ? document.body.innerText : '',

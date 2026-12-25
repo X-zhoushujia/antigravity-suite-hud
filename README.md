@@ -7,7 +7,7 @@
 *Official Native MCP App Plugin for Google Antigravity 2.40+ · Zero `app.asar` Modification · Survives Every Official Update*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-72beb5.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/Version-v2.4.1-dcb76a.svg)](./plugin.json)
+[![Version](https://img.shields.io/badge/Version-v2.5.0-dcb76a.svg)](./plugin.json)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.40%2B-5e6ad2.svg)](https://antigravity.google)
 [![Audit Gate](https://img.shields.io/badge/Release%20Audit-7%2F7%20PASS-00ca8e.svg)](./scripts/audit_release.mjs)
 
@@ -50,7 +50,8 @@
 ### A. 谷歌全家桶 (`open_suite_cockpit` / `suite_quota_brief`)
 - **Antigravity 双组滚窗实测**：调用官方 `agy usage --json` 自动获取 Gemini 4 与 Claude/GPT 5 小时/周滚窗及重置倒计时（内置 `IS_CLI_CHILD` + `AGY_HUD_NO_BG=1` 熔断守卫，杜绝 `antigravity-cli` 递归派多实例风暴）。
 - **静默四池自动同步 (`bin/auto_cloud_sync.mjs`)**：零弹窗、零抢焦点定时刷新 Google Flow 创意积分、Cloud Billing 抵扣金与 Google Drive 容量占用。
-- **独立 Gemini API 成本控制**：支持 3 档模型/思考/Flex 预设切换与本地 JSONL 账本统计。
+- **独立 Gemini API 成本控制与零扣费熔断**：支持 `gemini-helium` / `gemini-4-neon` / `lyria-4` 等最新模型计价、3 档预设切换、本地 JSONL 账本统计，以及可选 `AGY_HUD_API_MODE=free` / `AGY_HUD_PAID_API_DISABLED=1` 零扣费硬拦截模式（自动跳过 Cloud Billing 抓取并锁死付费切换）。
+- **顶栏一键直达 Gemini Web**：面板与对话内嵌卡新增 `✦ 开 Gemini` 快捷入口；静默云端同步支持自动探测空闲 CDP 端口、WS 断连即时释放与账单嵌套行去重。
 - **本机内存自适应雷达**：自动识别 8/16/32/64 GB 内存档位、磁盘空间与重型桌面进程占用。
 
 ### B. 美化与汉化控制台 (`open_beautify_console`)
@@ -97,6 +98,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Apply
 | `AGY_HUD_LEDGER_PATH` | 本地 Gemini API 调用记账 `.jsonl` 路径 | `~/.gemini/antigravity/plugin_data/antigravity-suite-hud/api_usage_ledger.jsonl` |
 | `AGY_HUD_OBSIDIAN_DAILY_DIR` | 可选：本地 Markdown/Obsidian 日报目录（纯只读展示脉搏） | 空（不启用） |
 | `AGY_HUD_BEAUTIFY_BACKUP_DIR` | 可选：快捷方式原始备份目录 | `~/.gemini/config/agy-beautify/backups` |
+| `AGY_HUD_API_MODE` | 可选：独立 API 运行模式（`paid` / `free` / `off`） | `paid` |
+| `AGY_HUD_PAID_API_DISABLED` | 设为 `1` 时硬拦截付费挡位切换并跳过 Cloud Billing 抓取 | 空（未锁） |
+| `AGY_HUD_KILLSWITCH_PATH` | 可选：本地熔断 JSON 配置文件路径 | 空 |
 | `AGY_CLI_PATH` | 可选：`agy.exe` 自定义路径 | 自动探测 PATH / `%LOCALAPPDATA%\agy\bin\agy.exe` |
 
 ---

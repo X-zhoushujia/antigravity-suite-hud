@@ -64,7 +64,7 @@ try {
     ["Personal Email", /shujiaz416@gmail\.com|1924727813@qq\.com/i],
     ["Local Username", /Users\\19247|Users\/19247/i],
     ["Local E-Drive Private Path", /E:(?:\\|\/)AI交付与产出|E:(?:\\|\/)Obsidian|E:(?:\\|\/)个人文件|E:(?:\\|\/)工作文件/i],
-    ["Company / Personal Brand", /磐索|周树佳|PENESON|ERP物料管理系统|pansuo|地勘|海工|静力触探|ai_review_tiles|家里\s*E\s*盘|交付盘|审图\/审片/i],
+    ["Company / Personal Brand", /磐索|周树佳|陈永|PENESON|ERP物料管理系统|pansuo|PANSUO_|shujiaz|19247|地勘|海工|静力触探|ai_review_tiles|家里\s*E\s*盘|交付盘|审图\/审片/i],
   ];
   const decodeU = (s) => s.replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
   const hits = [];
@@ -160,7 +160,8 @@ try {
     const res = await rpc("resources/list", {});
     const cockpit = await rpc("tools/call", { name: "open_suite_cockpit", arguments: { skin: "song-ink" } });
     const consoleRes = await rpc("tools/call", { name: "open_beautify_console", arguments: {} });
-    const ok = init?.serverInfo?.version === "2.4.1"
+    const pkgVer = JSON.parse(fs.readFileSync(path.join(ROOT, "plugin.json"), "utf8")).version;
+    const ok = init?.serverInfo?.version === pkgVer
       && tools?.tools?.length >= 10
       && res?.resources?.length === 3
       && cockpit?.structuredContent?.uiSkin === "song-ink"

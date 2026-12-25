@@ -17049,8 +17049,33 @@ var StdioServerTransport = class {
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+function sleepSyncBrief(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {}
+  }
+}
+function atomicWriteUtf8(targetPath, content) {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, content, "utf8");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fs.renameSync(tmpPath, targetPath);
+      return;
+    } catch {
+      if (attempt < 2) sleepSyncBrief(20 * (attempt + 1));
+    }
+  }
+  fs.writeFileSync(targetPath, content, "utf8");
+  try { fs.unlinkSync(tmpPath); } catch {}
+}
 var LEDGER_PATH = process.env.AGY_HUD_LEDGER_PATH || path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "antigravity-suite-hud", "api_usage_ledger.jsonl");
+var KILLSWITCH_PATH = process.env.AGY_HUD_KILLSWITCH_PATH || "";
 var OBSIDIAN_DAILY_DIR = process.env.AGY_HUD_OBSIDIAN_DAILY_DIR || "";
 var PLUGINS_DIR = path.join(os.homedir(), ".gemini", "config", "plugins");
 var AGY_CANDIDATES = [
@@ -17058,6 +17083,7 @@ var AGY_CANDIDATES = [
   path.join(process.env.LOCALAPPDATA || "", "agy", "bin", "agy.exe")
 ].filter(Boolean);
 var MODEL_PRICING = {
+  "gemini-helium": { stdIn: 1.5, stdOut: 7.5, flexIn: 0.75, flexOut: 3.75, label: "Helium \u6700\u65B0\u65E5\u5E38\u4E3B\u529B" },
   "gemini-4-hydrogen": { stdIn: 1.5, stdOut: 7.5, flexIn: 0.75, flexOut: 3.75, label: "Hydrogen \u7701\u94B1\u4E3B\u529B" },
   "gemini-4-neon": { stdIn: 3, stdOut: 15, flexIn: 1.5, flexOut: 7.5, label: "Neon \u5747\u8861/\u786C\u6838" },
   "gemini-4-carbon": { stdIn: 4, stdOut: 20, flexIn: 2, flexOut: 10, label: "Carbon \u65D7\u8230\u6EE1\u8840" },
@@ -17067,6 +17093,7 @@ var MODEL_PRICING = {
   "gemini-nano-banana-3": { stdIn: 1.5, stdOut: 30, flexIn: 0.75, flexOut: 15, label: "Nano Banana 3 \u751F\u56FE" },
   "gemini-transcribe-1": { stdIn: 2.5, stdOut: 15, flexIn: 2.5, flexOut: 15, label: "Transcribe 1 \u8F6C\u5199" },
   "gemini-omni-1.2-flash": { stdIn: 1.5, stdOut: 15, flexIn: 1.5, flexOut: 15, label: "Omni 1.2 \u89C6\u9891" },
+  "lyria-4": { stdIn: 0, stdOut: 0, flexIn: 0, flexOut: 0, label: "Lyria 4 \u65D7\u8230\u914D\u4E50" },
   "lyria-3.5": { stdIn: 0, stdOut: 0, flexIn: 0, flexOut: 0, label: "Lyria 3.5 \u914D\u4E50" }
 };
 var API_PRESETS = {
@@ -17206,6 +17233,7 @@ function spawnHardTimeout(cmd, args, timeoutMs = 8e3, extraEnv = null) {
             stdio: "ignore",
             windowsHide: true
           });
+          killer.on("error", () => {});
           killer.unref();
         } catch {
         }
@@ -17268,7 +17296,7 @@ function currentMonthKey() {
   return `${y}-${m}`;
 }
 function estimateUsd(model, tier, inputTokens = 0, outputTokens = 0, thoughtTokens = 0) {
-  const key = Object.keys(MODEL_PRICING).find((k) => String(model || "").toLowerCase().includes(k)) || "gemini-4-hydrogen";
+  const key = Object.keys(MODEL_PRICING).find((k) => String(model || "").toLowerCase().includes(k)) || "gemini-helium";
   const p = MODEL_PRICING[key];
   const isFlex = String(tier || "").toLowerCase() === "flex";
   const inRate = isFlex ? p.flexIn : p.stdIn;
@@ -17325,11 +17353,11 @@ function loadQuotaState(dataDir) {
   const p = getStatePath(dataDir);
   if (!fs.existsSync(p)) {
     const init = defaultState();
-    fs.writeFileSync(p, JSON.stringify(init, null, 2), "utf8");
+    saveQuotaState(dataDir, init);
     return init;
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+    const raw = JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
     const base = defaultState();
     const aiCr = raw.aiCredits || {};
     return {
@@ -17351,7 +17379,7 @@ function loadQuotaState(dataDir) {
 function saveQuotaState(dataDir, state) {
   const p = getStatePath(dataDir);
   state.updatedAt = nowCnString();
-  fs.writeFileSync(p, JSON.stringify(state, null, 2), "utf8");
+  atomicWriteUtf8(p, JSON.stringify(state, null, 2) + "\n");
   return state;
 }
 function findAgyBinary() {
@@ -17417,11 +17445,31 @@ function parseTasklistCsv(csvText) {
     mb: Math.round(b.kb / 1024)
   }));
 }
+function readKillswitchSafe() {
+  try {
+    if (KILLSWITCH_PATH && fs.existsSync(KILLSWITCH_PATH)) {
+      return JSON.parse(fs.readFileSync(KILLSWITCH_PATH, "utf8").replace(/^\uFEFF/, ""));
+    }
+  } catch {}
+  return null;
+}
 function buildApiEnvInfo(rawMap) {
-  const keyVal = rawMap.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY ?? "";
-  const model = rawMap.AGY_HUD_GEMINI_MODEL || process.env.AGY_HUD_GEMINI_MODEL || "gemini-4-hydrogen";
+  const ks = readKillswitchSafe();
+  const useLiveReg = Boolean(bg.lastEnvTs > 0);
+  const keyVal = useLiveReg ? (rawMap.GEMINI_API_KEY || "") : (rawMap.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY ?? "");
+  const rawMode = (useLiveReg ? (rawMap.AGY_HUD_API_MODE || "") : (rawMap.AGY_HUD_API_MODE || process.env.AGY_HUD_API_MODE || "")).toLowerCase();
+  const paidApiDisabled = Boolean(ks?.paidApiDisabled || (useLiveReg ? rawMap.AGY_HUD_PAID_API_DISABLED : process.env.AGY_HUD_PAID_API_DISABLED) === "1");
+  const allDisabled = Boolean(ks?.allExternalApiDisabled || rawMode === "off");
+  const apiMode = allDisabled
+    ? "off"
+    : paidApiDisabled
+      ? (rawMode === "paid" ? "off" : (keyVal ? "free" : "off"))
+      : (rawMode === "free" ? "free" : "paid");
+  const model = rawMap.AGY_HUD_GEMINI_MODEL || process.env.AGY_HUD_GEMINI_MODEL || "gemini-helium";
   const thinking = rawMap.AGY_HUD_GEMINI_THINKING || process.env.AGY_HUD_GEMINI_THINKING || "medium";
-  const tier = (rawMap.AGY_HUD_GEMINI_TIER || process.env.AGY_HUD_GEMINI_TIER || "flex").toLowerCase();
+  const tier = (allDisabled || apiMode === "off")
+    ? "off"
+    : (apiMode === "free" ? "free" : (rawMap.AGY_HUD_GEMINI_TIER || process.env.AGY_HUD_GEMINI_TIER || "flex")).toLowerCase();
   let activePreset = "custom";
   for (const preset of Object.values(API_PRESETS)) {
     if (preset.model === model && preset.thinking === thinking && preset.tier === tier) {
@@ -17429,13 +17477,16 @@ function buildApiEnvInfo(rawMap) {
       break;
     }
   }
-  const pricing = MODEL_PRICING[model] || MODEL_PRICING["gemini-4-hydrogen"];
-  const inPrice = tier === "flex" ? pricing.flexIn : pricing.stdIn;
-  const outPrice = tier === "flex" ? pricing.flexOut : pricing.stdOut;
-  const savingVsNeonStdPct = Math.round((1 - outPrice / MODEL_PRICING["gemini-4-neon"].stdOut) * 100);
-  const savingVsCarbonStdPct = Math.round((1 - outPrice / MODEL_PRICING["gemini-4-carbon"].stdOut) * 100);
+  const pricing = MODEL_PRICING[model] || MODEL_PRICING["gemini-helium"];
+  const isZeroCost = apiMode === "free" || apiMode === "off";
+  const inPrice = isZeroCost ? 0 : (tier === "flex" ? pricing.flexIn : pricing.stdIn);
+  const outPrice = isZeroCost ? 0 : (tier === "flex" ? pricing.flexOut : pricing.stdOut);
+  const savingVsNeonStdPct = isZeroCost ? 100 : Math.round((1 - outPrice / MODEL_PRICING["gemini-4-neon"].stdOut) * 100);
+  const savingVsCarbonStdPct = isZeroCost ? 100 : Math.round((1 - outPrice / MODEL_PRICING["gemini-4-carbon"].stdOut) * 100);
   return {
-    apiKeyConfigured: Boolean(keyVal && keyVal.length > 8),
+    apiKeyConfigured: Boolean(!allDisabled && apiMode !== "off" && keyVal && keyVal.length > 8),
+    apiMode,
+    paidApiDisabled,
     model,
     thinking,
     tier,
@@ -17480,7 +17531,7 @@ async function refreshEnvOnce() {
     const m = line.match(/^\s*([A-Za-z0-9_]+)\s+REG_(?:EXPAND_)?SZ\s+(.+)$/);
     if (m) {
       const k = m[1].trim();
-      if (k === "GEMINI_API_KEY" || k.startsWith("AGY_HUD_GEMINI_")) {
+      if (k === "GEMINI_API_KEY" || k === "AGY_HUD_API_MODE" || k === "AGY_HUD_PAID_API_DISABLED" || k.startsWith("AGY_HUD_GEMINI_")) {
         map[k] = m[2].trim();
       }
     }
@@ -17656,12 +17707,14 @@ function triggerBackgroundRefresh(dataDir, { force = false, forceCloud = false }
   // 1. Independently schedule automatic Flow / Cloud Billing / Drive sync (non-blocking vs agy)
   if (!bg.cloudRefreshing && (forceCloud || ramPct < 90)) {
     const st = loadQuotaState(dataDir);
+    const envCheck = buildApiEnvInfo(bg.envMap);
+    const skipPaidBilling = envCheck.paidApiDisabled || envCheck.apiMode === "free" || envCheck.apiMode === "off";
     const flowAge = now - Math.max(bg.lastFlowTs, parseCnTimeMs(st.aiCredits?.calibratedAt));
     const billAge = now - Math.max(bg.lastBillingTs, parseCnTimeMs(st.apiBudget?.billingCalibratedAt));
     const drvAge = now - Math.max(bg.lastDriveTs, parseCnTimeMs(st.driveQuota?.measuredAt));
     const due = [];
     if (forceCloud || flowAge >= FLOW_AUTO_INTERVAL_MS) due.push("flow");
-    if (forceCloud || billAge >= BILLING_AUTO_INTERVAL_MS) due.push("billing");
+    if (!skipPaidBilling && (forceCloud || billAge >= BILLING_AUTO_INTERVAL_MS)) due.push("billing");
     if (forceCloud || drvAge >= DRIVE_AUTO_INTERVAL_MS) due.push("drive");
     if (due.length > 0) {
       refreshCloudPoolsOnce(dataDir, due).catch(() => {});
@@ -17698,16 +17751,27 @@ function triggerBackgroundRefresh(dataDir, { force = false, forceCloud = false }
 async function applyApiPreset(presetId) {
   const preset = API_PRESETS[presetId];
   if (!preset) {
-    throw new Error(`Unknown preset: ${presetId}`);
+    return { ok: false, error: `\u672A\u77E5\u6321\u4F4D: ${presetId}` };
   }
-  await spawnHardTimeout("setx.exe", ["AGY_HUD_GEMINI_MODEL", preset.model], 5e3);
-  await spawnHardTimeout("setx.exe", ["AGY_HUD_GEMINI_THINKING", preset.thinking], 5e3);
-  await spawnHardTimeout("setx.exe", ["AGY_HUD_GEMINI_TIER", preset.tier], 5e3);
+  const envInfo = buildApiEnvInfo(bg.envMap);
+  if (envInfo.paidApiDisabled || envInfo.apiMode === "free" || envInfo.apiMode === "off") {
+    return {
+      ok: false,
+      blocked: true,
+      error: "\u4ED8\u8D39 API \u5DF2\u5F00\u542F\u5B89\u5168\u7194\u65AD\u6216\u9501\u5B9A 0 \u5143\u514D\u8D39\u5C42\uFF0C\u5DF2\u62E6\u622A\u4ED8\u8D39\u6321\u4F4D\u5199\u5165\u3002"
+    };
+  }
+  const r1 = await spawnHardTimeout("setx.exe", ["AGY_HUD_GEMINI_MODEL", preset.model], 5e3);
+  if (!r1.ok) return { ok: false, error: `\u5199\u5165\u6A21\u578B\u73AF\u5883\u53D8\u91CF\u5931\u8D25\uFF1A${r1.stderr || "setx \u5931\u8D25"}` };
+  const r2 = await spawnHardTimeout("setx.exe", ["AGY_HUD_GEMINI_THINKING", preset.thinking], 5e3);
+  if (!r2.ok) return { ok: false, error: `\u5199\u5165\u601D\u8003\u6321\u4F4D\u73AF\u5883\u53D8\u91CF\u5931\u8D25\uFF1A${r2.stderr || "setx \u5931\u8D25"}` };
+  const r3 = await spawnHardTimeout("setx.exe", ["AGY_HUD_GEMINI_TIER", preset.tier], 5e3);
+  if (!r3.ok) return { ok: false, error: `\u5199\u5165\u670D\u52A1\u5C42\u7EA7\u73AF\u5883\u53D8\u91CF\u5931\u8D25\uFF1A${r3.stderr || "setx \u5931\u8D25"}` };
   bg.envMap.AGY_HUD_GEMINI_MODEL = preset.model;
   bg.envMap.AGY_HUD_GEMINI_THINKING = preset.thinking;
   bg.envMap.AGY_HUD_GEMINI_TIER = preset.tier;
   bg.lastEnvTs = Date.now();
-  return preset;
+  return { ok: true, preset };
 }
 function readApiLedger() {
   const month = currentMonthKey();
@@ -17905,8 +17969,9 @@ function collectInstantSnapshot(dataDir, { triggerBg = true, forceBg = false, fo
   const apiLimit = Number(state.apiBudget.monthlyLimitUsd || 100);
   const apiRemainingUsd = Math.max(0, Number((apiLimit - effectiveApiUsedUsd).toFixed(2)));
   const apiRemainingPct = Math.max(0, Math.min(100, Number((apiRemainingUsd / apiLimit * 100).toFixed(1))));
-  const costPerSchReview = estimateUsd(apiEnv.model, apiEnv.tier, 18e3, 2500, 2500);
-  const costPerVideoReview = estimateUsd(apiEnv.model, apiEnv.tier, 32e3, 2e3, 2e3);
+  const isZeroCostApi = apiEnv.apiMode === "free" || apiEnv.apiMode === "off";
+  const costPerSchReview = isZeroCostApi ? 0 : estimateUsd(apiEnv.model, apiEnv.tier, 18e3, 2500, 2500);
+  const costPerVideoReview = isZeroCostApi ? 0 : estimateUsd(apiEnv.model, apiEnv.tier, 32e3, 2e3, 2e3);
   const estSchReviewsLeft = costPerSchReview > 0 ? Math.floor(apiRemainingUsd / costPerSchReview) : 0;
   const estVideoReviewsLeft = costPerVideoReview > 0 ? Math.floor(apiRemainingUsd / costPerVideoReview) : 0;
   const creditsAllowance = Number(state.aiCredits.monthlyAllowance || 25e3);
@@ -17942,6 +18007,7 @@ function collectInstantSnapshot(dataDir, { triggerBg = true, forceBg = false, fo
       sourceTag: bg.refreshing ? `\u540E\u53F0\u540C\u6B65\u4E2D\u2026${agyLive?.fetchedAt ? ` (\u4E0A\u6B21 ${agyLive.fetchedAt.slice(11)})` : ""}` : agyLive?.available ? `\u5B98\u65B9 agy \u5B9E\u6D4B \xB7 ${String(agyLive.fetchedAt || "").slice(5, 19)}` : bg.lastNote || "\u7B49\u5F85\u540E\u53F0\u540C\u6B65"
     },
     apiPool: {
+      billingUrl: process.env.AGY_HUD_BILLING_URL || "https://console.cloud.google.com/billing",
       monthlyLimitUsd: apiLimit,
       effectiveUsedUsd: Number(effectiveApiUsedUsd.toFixed(3)),
       remainingUsd: apiRemainingUsd,
@@ -18129,14 +18195,7 @@ function writeBeautifySettings(patch = {}) {
   next.showSidebarMonitor = false;
   fs2.mkdirSync(BEAUTIFY_CONFIG_DIR, { recursive: true });
   const payload = JSON.stringify(next, null, 2) + "\n";
-  const tmpPath = `${BEAUTIFY_SETTINGS_PATH}.${process.pid}.${Date.now()}.tmp`;
-  fs2.writeFileSync(tmpPath, payload, "utf8");
-  try {
-    fs2.renameSync(tmpPath, BEAUTIFY_SETTINGS_PATH);
-  } catch {
-    fs2.writeFileSync(BEAUTIFY_SETTINGS_PATH, payload, "utf8");
-    try { fs2.unlinkSync(tmpPath); } catch {}
-  }
+  atomicWriteUtf8(BEAUTIFY_SETTINGS_PATH, payload);
   return readBeautifySettings();
 }
 function readDevtoolsPortInfo() {
@@ -18182,15 +18241,16 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $OutputEncoding
 $ErrorActionPreference = 'SilentlyContinue'
 $targets = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${targetsB64}')))
-$procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'Antigravity.exe' })
-$mainProc = $procs | Where-Object { $_.CommandLine -notmatch '--type=' -and $_.CommandLine -notmatch 'register_loader\\.js' } | Select-Object -First 1
+$procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'Antigravity.exe' -or $_.Name -eq 'node.exe' })
+$agProcs = @($procs | Where-Object { $_.Name -eq 'Antigravity.exe' })
+$mainProc = $agProcs | Where-Object { $_.CommandLine -notmatch '--type=' -and $_.CommandLine -notmatch 'register_loader\\.js' } | Select-Object -First 1
 $recPid = ${recordedSidecarPid}
 $sidecarProc = $null
 if ($recPid -gt 0) {
   $sidecarProc = $procs | Where-Object { [int]$_.ProcessId -eq $recPid } | Select-Object -First 1
 }
 if (-not $sidecarProc) {
-  $sidecarProc = $procs | Where-Object { $_.CommandLine -match 'register_loader\\.js\\s+server\\.mjs' } | Select-Object -First 1
+  $sidecarProc = $procs | Where-Object { $_.CommandLine -match 'register_loader\\.js\\s+server\\.mjs' -or $_.CommandLine -match 'beautify_hub[\\\\/]+server\\.mjs' } | Select-Object -First 1
 }
 $agVer = ''
 if ($mainProc -and $mainProc.ExecutablePath) {
@@ -18318,7 +18378,7 @@ $mainHasBoth = if ($mainProc) { [bool](($mainProc.CommandLine -match '--remote-d
   return {
     checkedAt: nowCnString(),
     uiSkin: ["ocean", "song-ink", "song-paper"].includes(st.uiSkin) ? st.uiSkin : "ocean",
-    pluginVersion: "2.3.2 \u5B89\u5168\u7F8E\u5316\u7248",
+    pluginVersion: "2.5.0 \u5B89\u5168\u7F8E\u5316\u7248",
     pluginInstalled,
     backupDir: BEAUTIFY_BACKUP_DIR,
     backupDirExists,
@@ -18332,7 +18392,7 @@ $mainHasBoth = if ($mainProc) { [bool](($mainProc.CommandLine -match '--remote-d
     runtime: {
       agMainPid: runtime.agMainPid,
       agHasDebugFlag: runtime.agHasDebugFlag,
-      agVersion: runtime.agVersion || "\u672A\u68C0\u6D4B",
+      agVersion: runtime.agVersion || "",
       devtoolsPort: portInfo.activePort,
       cachedPort: portInfo.cachedPort,
       effectivePort,
@@ -18365,6 +18425,8 @@ async function patchBeautifyShortcuts(mode) {
   const targets = getBeautifyShortcutTargets();
   const targetsB64 = Buffer.from(JSON.stringify(targets), "utf8").toString("base64");
   const psScript = mode === "restore" ? `
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $OutputEncoding
 $ErrorActionPreference = 'Stop'
 $targets = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${targetsB64}')))
 $done = 0
@@ -18379,6 +18441,8 @@ foreach ($t in $targets) {
 }
 Write-Output $done
 ` : `
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $OutputEncoding
 $ErrorActionPreference = 'Stop'
 $targets = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${targetsB64}')))
 $ws = New-Object -ComObject WScript.Shell
@@ -18413,6 +18477,7 @@ function openExplorerDir(dirPath) {
   try {
     if (!fs2.existsSync(dirPath)) return false;
     const child = spawn("explorer.exe", [dirPath], { detached: true, stdio: "ignore", windowsHide: false });
+    child.on("error", () => {});
     child.unref();
     return true;
   } catch {
@@ -18448,7 +18513,7 @@ function formatTextSummary(snap) {
     `- **\u8D26\u53F7\u4E0E\u8BA2\u9605**\uFF1A\`${snap.account}\` \xB7 \`${snap.plan}\``,
     `- **Gemini 4 \u6A21\u578B\u7EC4\uFF08Ultra 20x \u5B9E\u65F6\uFF09**\uFF1A5\u5C0F\u65F6\u7A97\u5269\u4F59 \`${agy.window5hRemainingPct ?? "--"}%\`\uFF08${agy.window5hResetText || "-"}\uFF09 / \u5468\u6EDA\u7A97\u5269\u4F59 \`${agy.weeklyRemainingPct ?? "--"}%\`\uFF08${agy.weeklyResetText || "-"}\uFF09`,
     `- **Claude & GPT \u6A21\u578B\u7EC4\uFF08\u5B9E\u65F6\uFF09**\uFF1A5\u5C0F\u65F6\u7A97 \`${agy.thirdPartyH5Pct ?? "--"}%\` / \u5468\u6EDA\u7A97 \`${agy.thirdPartyWeeklyPct ?? "--"}%\``,
-    `- **$100 \u72EC\u7ACB Gemini API**\uFF1A\u5BC6\u94A5 \`${api.env.apiKeyConfigured ? "\u5728\u7EBF" : "\u672A\u914D\u7F6E"}\` \xB7 \u6321\u4F4D \`${api.env.model} / ${api.env.thinking} / ${api.env.tier}\`\uFF08\u8F83 Neon \u7701 ${api.env.savingVsNeonStdPct}%\uFF09\xB7 \u672C\u6708\u5DF2\u7528 \`$${api.effectiveUsedUsd.toFixed(2)}\` / \u5B9E\u5269 \`$${api.remainingUsd.toFixed(2)}\`${api.gcpFreeCreditUsd ? `\uFF08\u53E6\u542B $${api.gcpFreeCreditUsd} GCP \u5907\u7528\u8D60\u91D1\uFF09` : ""}`,
+    `- **${api.env.apiMode === "free" ? "0 \u5143\u514D\u8D39 Gemini API\uFF08\u4ED8\u8D39\u5DF2\u5C01\u7981\uFF09" : "$100 \u72EC\u7ACB Gemini API"}**\uFF1A\u5BC6\u94A5 \`${api.env.apiKeyConfigured ? "\u5728\u7EBF" : "\u672A\u914D\u7F6E"}\` \xB7 \u6A21\u5F0F \`${api.env.apiMode}\` / \`${api.env.model}\``,
     `- **Google Flow AI \u521B\u610F\u79EF\u5206**\uFF1A\u5269\u4F59 \`${cr.displayCredits !== null ? cr.displayCredits.toLocaleString() : "\u5F85\u5DE1\u68C0"}\`\uFF08${cr.veoClipsLeft !== null ? `\u7EA6\u53EF\u51FA ${cr.veoClipsLeft.toLocaleString()} \u6761 Veo 1080p` : ""}${cr.flowResetText ? ` \xB7 \u91CD\u7F6E ${cr.flowResetText}` : ""}\uFF09`,
     `- **Google Drive 30TB \u4E91\u76D8**\uFF1A\u5DF2\u7528 \`${drv.usedLabel}\` / \`${drv.limitLabel}\`\uFF08${drv.source} \xB7 ${drv.measuredAt}\uFF09`,
     `- **\u672C\u673A ${hw.ram.tierGB || Math.round(hw.ram.totalGB)}GB \u5185\u5B58\u96F7\u8FBE**\uFF1ARAM \`${hw.ram.usedGB} / ${hw.ram.totalGB} GB (${hw.ram.pct}%)\`${hw.lcedaAlert?.running ? ` \xB7 重型桌面软件后台占 ${hw.lcedaAlert.mb} MB` : " \xB7 无重型后台驻留"}`
@@ -18458,7 +18523,7 @@ function formatTextSummary(snap) {
 var server = new Server(
   {
     name: "google-suite-hud",
-    version: "2.4.1"
+    version: "2.5.0"
   },
   {
     capabilities: {
@@ -18902,13 +18967,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     };
   }
   if (name === "app_switch_api_preset") {
-    const preset = await applyApiPreset(String(args.presetId || "hydrogen-flex"));
+    const res = await applyApiPreset(String(args.presetId || "hydrogen-flex"));
     const snap = collectInstantSnapshot(DATA_DIR, { triggerBg: false });
+    const msg = res.ok
+      ? `\u5DF2\u6301\u4E45\u5207\u6362\u81F3 ${res.preset.name}\uFF08\u65B0\u8FD0\u884C\u7684\u672C\u5730 API \u8D28\u68C0\u811A\u672C\u5373\u523B\u751F\u6548\uFF09`
+      : (res.error || "\u5207\u6362 API \u6321\u4F4D\u5931\u8D25");
     return {
-      content: [{ type: "text", text: `\u5DF2\u5207\u6362\u72EC\u7ACB API \u6321\u4F4D\u81F3 ${preset.name}` }],
+      content: [{ type: "text", text: msg }],
       structuredContent: {
         ...snap,
-        toast: `\u5DF2\u6301\u4E45\u5207\u6362\u81F3 ${preset.name}\uFF08\u65B0\u8FD0\u884C\u7684\u672C\u5730 API \u8D28\u68C0\u811A\u672C\u5373\u523B\u751F\u6548\uFF09`
+        toast: msg
       }
     };
   }

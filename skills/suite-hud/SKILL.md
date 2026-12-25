@@ -4,7 +4,7 @@ description: >-
   Open or sync the Antigravity Suite HUD (real-time Google AI Suite quota cockpit with Ocean / Song Dynasty Night Ink / Xuan Paper 3-skin live two-way sync) and the adjacent Beautify & i18n Console (1-click post-update debug-port shortcut repair, 8 live hot-sync toggles, and 4 high-risk module locks). Activate when the user asks to view quotas, switch HUD themes, inspect Antigravity debug ports, or repair shortcuts after an official update.
 ---
 
-# Antigravity Suite HUD & Beautify Console (v2.4.1)
+# Antigravity Suite HUD & Beautify Console (v2.5.0)
 
 This skill powers the `antigravity-suite-hud` official MCP App plugin (zero `app.asar` modification, survives every Antigravity update):
 

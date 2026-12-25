@@ -17,7 +17,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $dstDir   = Join-Path $env:USERPROFILE ".gemini\config\plugins\antigravity-suite-hud"
 
-Write-Host "=== Installing antigravity-suite-hud v2.4.1 ===" -ForegroundColor Cyan
+Write-Host "=== Installing antigravity-suite-hud v2.5.0 ===" -ForegroundColor Cyan
 
 if (Test-Path -LiteralPath $dstDir) {
   $item = Get-Item -LiteralPath $dstDir -Force

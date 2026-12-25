@@ -7,7 +7,7 @@
 *Official Native MCP App Plugin for Google Antigravity 2.40+ · Zero `app.asar` Patching · Update-Proof Architecture*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-72beb5.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/Version-v2.4.1-dcb76a.svg)](./plugin.json)
+[![Version](https://img.shields.io/badge/Version-v2.5.0-dcb76a.svg)](./plugin.json)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.40%2B-5e6ad2.svg)](https://antigravity.google)
 [![Audit Gate](https://img.shields.io/badge/Release%20Audit-7%2F7%20PASS-00ca8e.svg)](./scripts/audit_release.mjs)
 
@@ -22,7 +22,8 @@
 - **Unified Real-Time Google AI Suite Dashboard (`open_suite_cockpit` / `suite_quota_brief`)**:
   - Live Antigravity 5-hour & weekly rolling quotas for both Gemini 4 and Claude/GPT via official `agy usage --json` (protected by `IS_CLI_CHILD` + `AGY_HUD_NO_BG=1` against recursive `antigravity-cli` spawning).
   - Silent background sync (`bin/auto_cloud_sync.mjs`) for Google Flow AI Credits, Google Cloud Billing credits, and Google Drive quota via `gdrive` CLI.
-  - Standalone Gemini API cost presets (`Hydrogen Flex` / `Neon Flex` / `Neon High`) + local JSONL ledger + adaptive 8/16/32/64 GB RAM & heavy-process radar.
+  - Standalone Gemini API cost presets (`gemini-helium` / `Neon Flex` / `Neon High`), optional zero-cost free-tier / paid-API killswitch guard (`AGY_HUD_API_MODE`, `AGY_HUD_PAID_API_DISABLED`), local JSONL ledger, top-bar Gemini Web quick launch, and adaptive 8/16/32/64 GB RAM radar.
+  - Ephemeral free-port CDP probing, WebSocket fail-fast pending cleanup, and deduplicated Billing row parsing in `bin/auto_cloud_sync.mjs`, plus atomic retry file writes across state & settings.
 - **Song Dynasty Dual-Mode Aesthetics (3-Skin Live Two-Way Sync)**:
   - Instant switching between **Deep Sea (Ocean)**, **Song · Night Ink (`song-ink`)**, and **Song · Xuan Paper (`song-paper`)** across all 3 views (`cockpit`, `beautify-console`, `inline-card`) via `storage` events and server persistence.
   - Includes the complete zero-CDN [`design-system/song-aesthetics.DESIGN.md`](./design-system/song-aesthetics.DESIGN.md) specification.
